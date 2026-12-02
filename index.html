@@ -2581,6 +2581,207 @@ function informeMes(){
   generarInforme();
 }
 
+/* =====================================================================
+   INFORME DE VENTAS (PDF) - NUEVO FORMATO
+   En tu index.html: BORRA la función generarInforme() completa y pega
+   en su lugar TODO este archivo (las 3 funciones de abajo).
+   No cambia nada más: mismos botones, mismo fetch, mismo nombre de archivo.
+   ===================================================================== */
+
+function construirPdfInforme(data){
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const W = 210, M = 12, CW = W - M * 2;          // ancho de página, margen, ancho útil
+  const NAVY = [31, 58, 95], GRIS = [86, 98, 115], CLARO = [240, 243, 248];
+  const LINEA = [221, 227, 236], BARRA = [160, 180, 212];
+
+  const ventas = data.ventas;
+  const money = n => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const money0 = n => n.toLocaleString('en-US', { maximumFractionDigits: 0 });
+  const CORR = { CARDENAS: 'Cárdenas', SEBASTIAN: 'Sebastián', MOISES: 'Moisés' };
+  const titulo = s => String(s || '').toLowerCase().trim().split(/\s+/).filter(Boolean).map(function(w){
+    const c = CORR[w.toUpperCase()];
+    return c || (w.charAt(0).toUpperCase() + w.slice(1));
+  }).join(' ');
+  const quitaGB = s => String(s || '').replace(/\s*(gb|tb)\s*/ig, '').trim();
+  const equipoTxt = v => {
+    const spec = [quitaGB(v.capacidad), quitaGB(v.ram)].filter(Boolean).join('/');
+    return [v.marca, v.modelo, spec].filter(x => x && String(x).trim()).join(' ') + (v.origen === 'Manual' ? ' [M]' : '');
+  };
+
+  // ---------- Cálculos ----------
+  const total = ventas.reduce((s, v) => s + v.precio, 0);
+  const ticket = ventas.length ? total / ventas.length : 0;
+  const porDia = {};
+  ventas.forEach(v => { const k = v.fecha; porDia[k] = porDia[k] || { n: 0, t: 0 }; porDia[k].n++; porDia[k].t += v.precio; });
+  let mejorK = null;
+  Object.keys(porDia).forEach(k => { if (!mejorK || porDia[k].t > porDia[mejorK].t) mejorK = k; });
+  const porVend = {};
+  ventas.forEach(v => { const k = titulo(v.vendedor); porVend[k] = porVend[k] || { n: 0, t: 0 }; porVend[k].n++; porVend[k].t += v.precio; });
+  const vendOrden = Object.keys(porVend).sort((a, b) => porVend[b].t - porVend[a].t);
+  const rangoTxt = (data.desde === data.hasta) ? data.desde : (data.desde + ' al ' + data.hasta);
+  const hoy = new Date();
+  const p2 = x => (x < 10 ? '0' : '') + x;
+  const emitido = p2(hoy.getDate()) + '/' + p2(hoy.getMonth() + 1) + '/' + hoy.getFullYear();
+
+  // ---------- Encabezado ----------
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(GRIS[0], GRIS[1], GRIS[2]);
+  doc.text('BETTER COMUNICATION', M, 15, { charSpace: 1.4 });
+  doc.setFontSize(24); doc.setTextColor(NAVY[0], NAVY[1], NAVY[2]);
+  doc.text('Informe de ventas', M, 25);
+  doc.setFontSize(9.5);
+  doc.text('Periodo: ' + rangoTxt, W - M, 20, { align: 'right' });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(GRIS[0], GRIS[1], GRIS[2]);
+  doc.text('Emitido el ' + emitido, W - M, 25.5, { align: 'right' });
+  doc.setDrawColor(NAVY[0], NAVY[1], NAVY[2]); doc.setLineWidth(0.8);
+  doc.line(M, 30, W - M, 30);
+
+  // ---------- Tarjetas ----------
+  const gap = 4, cw = (CW - gap * 3) / 4, cy = 36, ch = 25;
+  const mejor = mejorK ? porDia[mejorK] : { n: 0, t: 0 };
+  const tarjetas = [
+    { t: 'VENTA TOTAL', v: 'S/ ' + money(total), s: '', dark: true },
+    { t: 'EQUIPOS VENDIDOS', v: String(ventas.length), s: '' },
+    { t: 'TICKET PROMEDIO', v: 'S/ ' + money(ticket), s: '' },
+    { t: 'MEJOR DÍA', v: mejorK ? mejorK.slice(0, 5) : '-', s: mejorK ? 'S/ ' + money0(mejor.t) + ' · ' + mejor.n + ' equipos' : '' }
+  ];
+  tarjetas.forEach(function(c, i){
+    const x = M + i * (cw + gap);
+    doc.setFillColor.apply(doc, c.dark ? NAVY : CLARO);
+    doc.roundedRect(x, cy, cw, ch, 2, 2, 'F');
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5);
+    doc.setTextColor.apply(doc, c.dark ? [255, 255, 255] : GRIS);
+    doc.text(c.t, x + 4, cy + 7);
+    doc.setFont('helvetica', 'bold');
+    let fs = 16; doc.setFontSize(fs);
+    while (doc.getTextWidth(c.v) > cw - 8 && fs > 9){ fs -= 0.5; doc.setFontSize(fs); }
+    doc.setTextColor.apply(doc, c.dark ? [255, 255, 255] : NAVY);
+    doc.text(c.v, x + 4, cy + 16);
+    if (c.s){
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor.apply(doc, GRIS);
+      doc.text(c.s, x + 4, cy + 21.5);
+    }
+  });
+
+  // ---------- Ventas por vendedor (izquierda) ----------
+  const y0 = 70;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(NAVY[0], NAVY[1], NAVY[2]);
+  doc.text('Ventas por vendedor', M, y0);
+  const anchoIzq = 88;
+  doc.autoTable({
+    startY: y0 + 3,
+    margin: { left: M, right: W - M - anchoIzq },
+    tableWidth: anchoIzq,
+    theme: 'plain',
+    head: [['Vendedor', 'Equipos', 'Total (S/)']],
+    body: vendOrden.map(k => [k, String(porVend[k].n), money(porVend[k].t)]),
+    foot: [['TOTAL', String(ventas.length), money(total)]],
+    showFoot: 'lastPage',
+    styles: { fontSize: 8.5, cellPadding: { top: 2.2, bottom: 2.2, left: 2.5, right: 2.5 }, textColor: [40, 50, 65], lineColor: LINEA, lineWidth: { bottom: 0.2 } },
+    headStyles: { fillColor: CLARO, textColor: NAVY, fontStyle: 'bold' },
+    footStyles: { fillColor: [255, 255, 255], textColor: [20, 30, 45], fontStyle: 'bold' },
+    columnStyles: { 0: { cellWidth: 44 }, 1: { halign: 'right', cellWidth: 18 }, 2: { halign: 'right', cellWidth: 26 } },
+    didParseCell: function(h){ if (h.section !== 'body' || true){ if (h.column.index > 0) h.cell.styles.halign = 'right'; } }
+  });
+  const finTabla = doc.lastAutoTable.finalY;
+
+  // ---------- Ventas por día (derecha) ----------
+  const gx = M + anchoIzq + 10, gw = W - M - gx;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(NAVY[0], NAVY[1], NAVY[2]);
+  doc.text('Ventas por día (S/)', gx, y0);
+
+  const pf = t => { const a = t.split('/'); return new Date(Number(a[2]), Number(a[1]) - 1, Number(a[0])); };
+  const d0 = pf(data.desde), d1 = pf(data.hasta);
+  const nDias = Math.round((d1 - d0) / 86400000) + 1;
+  const porMes = nDias > 62;
+  const claves = [];
+  if (porMes){
+    const c = new Date(d0.getFullYear(), d0.getMonth(), 1);
+    while (c <= d1){ claves.push(p2(c.getMonth() + 1) + '/' + c.getFullYear()); c.setMonth(c.getMonth() + 1); }
+  } else {
+    const c = new Date(d0.getTime());
+    while (c <= d1){ claves.push(p2(c.getDate()) + '/' + p2(c.getMonth() + 1) + '/' + c.getFullYear()); c.setDate(c.getDate() + 1); }
+  }
+  const sumas = {};
+  ventas.forEach(v => { const k = porMes ? v.fecha.slice(3) : v.fecha; sumas[k] = (sumas[k] || 0) + v.precio; });
+  const vals = claves.map(k => sumas[k] || 0);
+  const maxV = Math.max.apply(null, vals.concat([1]));
+  const idxMejor = vals.indexOf(Math.max.apply(null, vals));
+  const gy = y0 + 5, gh = 24;                       // zona de barras
+  const bw = gw / claves.length;
+  const sep = claves.length > 1 ? Math.min(0.8, bw * 0.2) : 0;
+  vals.forEach(function(val, i){
+    if (val <= 0) return;
+    const h = Math.max(1, val / maxV * gh);
+    doc.setFillColor.apply(doc, i === idxMejor ? NAVY : BARRA);
+    doc.rect(gx + i * bw + sep / 2, gy + gh - h, Math.max(0.4, bw - sep), h, 'F');
+  });
+  const lbl = k => k.slice(0, porMes ? 7 : 5);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(GRIS[0], GRIS[1], GRIS[2]);
+  doc.text(lbl(claves[0]), gx, gy + gh + 4);
+  if (claves.length > 2) doc.text(lbl(claves[Math.floor((claves.length - 1) / 2)]), gx + gw / 2, gy + gh + 4, { align: 'center' });
+  if (claves.length > 1) doc.text(lbl(claves[claves.length - 1]), gx + gw, gy + gh + 4, { align: 'right' });
+
+  const tipos = [];
+  if (ventas.some(v => v.tipoVenta === 'Contado')) tipos.push('Contado');
+  if (ventas.some(v => String(v.tipoVenta).indexOf('Cuotas') === 0)) tipos.push('Cuotas');
+  const nota = (tipos.length ? 'Pago: ' + tipos.join(' y ') + '. ' : '') +
+    'Las ventas marcadas con [M] son manuales (equipo fuera del catálogo).';
+  doc.setFontSize(8);
+  const notaLin = doc.splitTextToSize(nota, gw);
+  doc.text(notaLin, gx, gy + gh + 10);
+  const finGraf = gy + gh + 10 + notaLin.length * 3.6;
+
+  // ---------- Detalle de ventas ----------
+  const yDet = Math.max(finTabla, finGraf) + 11;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(NAVY[0], NAVY[1], NAVY[2]);
+  doc.text('Detalle de ventas', M, yDet);
+
+  doc.autoTable({
+    startY: yDet + 3,
+    margin: { left: M, right: M, top: 16, bottom: 16 },
+    theme: 'plain',
+    head: [['Fecha', 'Vendedor', 'Cliente', 'Equipo', 'IMEI', 'Pago', 'Precio\n(S/)', 'Detalle']],
+    body: ventas.map(v => [
+      v.fecha.slice(0, 5) + '\n' + v.hora,
+      titulo(v.vendedor),
+      titulo(v.cliente) || '-',
+      equipoTxt(v),
+      v.imei,
+      String(v.tipoVenta).indexOf('Cuotas') === 0 ? 'Cuotas' : (v.tipoVenta ? 'Contado' : '-'),
+      money(v.precio),
+      ''   // columna "Detalle": queda en blanco para escribir a mano
+    ]),
+    styles: { fontSize: 7.5, cellPadding: 1.8, valign: 'middle', textColor: [40, 50, 65], minCellHeight: 11, overflow: 'linebreak' },
+    headStyles: { fillColor: NAVY, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.5, minCellHeight: 9 },
+    alternateRowStyles: { fillColor: [247, 249, 252] },
+    columnStyles: {
+      0: { cellWidth: 12 }, 1: { cellWidth: 20 }, 2: { cellWidth: 28 }, 3: { cellWidth: 26 },
+      4: { cellWidth: 27 }, 5: { cellWidth: 15 }, 6: { cellWidth: 15, halign: 'right' }, 7: { cellWidth: 'auto' }
+    },
+    didParseCell: function(h){ if (h.section === 'head' && h.column.index === 6) h.cell.styles.halign = 'right'; },
+    didDrawCell: function(h){
+      if (h.section !== 'body') return;
+      // línea inferior suave en cada fila y recuadro en "Detalle" para escribir
+      doc.setDrawColor(LINEA[0], LINEA[1], LINEA[2]); doc.setLineWidth(0.2);
+      doc.line(h.cell.x, h.cell.y + h.cell.height, h.cell.x + h.cell.width, h.cell.y + h.cell.height);
+      if (h.column.index === 7) doc.line(h.cell.x, h.cell.y, h.cell.x, h.cell.y + h.cell.height);
+    }
+  });
+
+  // ---------- Pie de página en todas las hojas ----------
+  const n = doc.internal.getNumberOfPages();
+  for (let i = 1; i <= n; i++){
+    doc.setPage(i);
+    doc.setDrawColor(LINEA[0], LINEA[1], LINEA[2]); doc.setLineWidth(0.2);
+    doc.line(M, 285, W - M, 285);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(GRIS[0], GRIS[1], GRIS[2]);
+    doc.text('Better Comunication · Informe de ventas', M, 290);
+    doc.text('Página ' + i + ' de ' + n, W - M, 290, { align: 'right' });
+  }
+  return doc;
+}
+
 async function generarInforme(){
   const desde = document.getElementById('informe-desde').value;
   const hasta = document.getElementById('informe-hasta').value;
@@ -2623,75 +2824,12 @@ async function generarInforme(){
       return;
     }
 
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF({ orientation: 'landscape' });
-    const ventas = data.ventas;
-    const total = ventas.reduce((s, v) => s + v.precio, 0);
-    const rangoTxt = (data.desde === data.hasta) ? data.desde : (data.desde + ' al ' + data.hasta);
-
-    doc.setFontSize(16);
-    doc.text('Better Comunication - Informe de ventas', 14, 16);
-    doc.setFontSize(11);
-    doc.text('Periodo: ' + rangoTxt + '    |    Equipos vendidos: ' + ventas.length + '    |    Total: S/ ' + total.toFixed(2), 14, 24);
-    doc.setFontSize(8);
-    doc.text('[M] = venta manual (equipo no listado en el catálogo).', 14, 29);
-
-    doc.autoTable({
-      startY: 33,
-      head: [['Fecha', 'Hora', 'Vendedor', 'Cliente', 'Equipo', 'IMEI', 'Pago', 'Proveedor', 'Precio (S/)']],
-      body: ventas.map(v => [
-        v.fecha, v.hora, v.vendedor, v.cliente || '-',
-        [v.marca, v.modelo, v.capacidad, v.ram].filter(x => x && String(x).trim()).join(' ') + (v.origen === 'Manual' ? ' [M]' : ''),
-        v.imei, (v.tipoVenta ? (v.tipoVenta.indexOf('Cuotas') === 0 ? 'Cuotas' : 'Contado') : '-'), v.proveedor || '-',
-        v.precio.toFixed(2)
-      ]),
-      styles: { fontSize: 8 },
-      headStyles: { fillColor: [15, 168, 147] },
-      columnStyles: { 8: { halign: 'right' } }
-    });
-
-    // Resumen por vendedor
-    const porVend = {};
-    ventas.forEach(v => {
-      porVend[v.vendedor] = porVend[v.vendedor] || { n: 0, t: 0 };
-      porVend[v.vendedor].n++;
-      porVend[v.vendedor].t += v.precio;
-    });
-
-    doc.autoTable({
-      startY: doc.lastAutoTable.finalY + 10,
-      head: [['Vendedor', 'Equipos', 'Total (S/)']],
-      body: Object.keys(porVend).map(k => [k, porVend[k].n, porVend[k].t.toFixed(2)]),
-      foot: [['TOTAL DEL PERIODO', ventas.length, total.toFixed(2)]],
-      styles: { fontSize: 10 },
-      headStyles: { fillColor: [38, 43, 54] },
-      footStyles: { fillColor: [230, 230, 230], textColor: 20 },
-      tableWidth: 150
-    });
-
-    // Resumen por día (solo si el rango abarca varios días)
-    const porDia = {};
-    ventas.forEach(v => {
-      porDia[v.fecha] = porDia[v.fecha] || { n: 0, t: 0 };
-      porDia[v.fecha].n++;
-      porDia[v.fecha].t += v.precio;
-    });
-    const dias = Object.keys(porDia);
-    if (dias.length > 1){
-      doc.autoTable({
-        startY: doc.lastAutoTable.finalY + 10,
-        head: [['Día', 'Equipos', 'Total (S/)']],
-        body: dias.map(k => [k, porDia[k].n, porDia[k].t.toFixed(2)]),
-        styles: { fontSize: 10 },
-        headStyles: { fillColor: [38, 43, 54] },
-        tableWidth: 150
-      });
-    }
-
+    const doc = construirPdfInforme(data);
+    const total = data.ventas.reduce((s, v) => s + v.precio, 0);
     const nombreArchivo = 'Informe_ventas_' + data.desde.replace(/\//g, '-') +
       (data.desde === data.hasta ? '' : '_al_' + data.hasta.replace(/\//g, '-')) + '.pdf';
     doc.save(nombreArchivo);
-    msg.textContent = '✅ Informe descargado (' + ventas.length + ' ventas, S/ ' + total.toFixed(2) + ').';
+    msg.textContent = '✅ Informe descargado (' + data.ventas.length + ' ventas, S/ ' + total.toFixed(2) + ').';
     msg.classList.add('active', 'exito');
   } catch(e){
     msg.textContent = 'No se pudo generar el informe. Intenta de nuevo.';
